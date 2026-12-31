@@ -4,12 +4,24 @@ import cors from "cors";
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(
-  cors({
-    origin: process.env.ALLOWED_ORIGIN || "https://backendlabs.in",
-    methods: ["POST", "GET", "OPTIONS"],
-  })
-);
+const allowedOrigins = (process.env.ALLOWED_ORIGIN || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+const corsOptions = {
+  origin(origin, callback) {
+    // Allow curl/server-to-server requests with no Origin header
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error(`CORS blocked for origin: ${origin}`));
+  },
+  methods: ["POST", "GET", "OPTIONS"],
+  allowedHeaders: ["Content-Type"],
+};
+
+app.use(cors(corsOptions));
+app.options("*", cors(corsOptions));
 app.use(express.json());
 
 app.get("/", (_req, res) => {
@@ -18,9 +30,11 @@ app.get("/", (_req, res) => {
 
 app.post("/api/contact", async (req, res) => {
   const { name, email, company, phone, message } = req.body || {};
-
   if (!name || !email || !company || !message) {
     return res.status(400).json({ error: "Missing required fields." });
+  }
+  if (!process.env.RESEND_API_KEY || !process.env.TO_EMAIL) {
+    return res.status(500).json({ error: "Server email env vars not configured." });
   }
 
   try {
@@ -31,8 +45,8 @@ app.post("/api/contact", async (req, res) => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: process.env.FROM_EMAIL || "BackendLabs Contact <onboarding@resend.dev>",
-        to: [process.env.TO_EMAIL], // Your Zoho Mail address
+        from: process.env.FROM_EMAIL || "BackendLabs <onboarding@resend.dev>",
+        to: [process.env.TO_EMAIL],
         reply_to: email,
         subject: `New DPDP Lead: ${company} (${name})`,
         text: [
@@ -49,7 +63,7 @@ app.post("/api/contact", async (req, res) => {
 
     if (!response.ok) {
       const errText = await response.text();
-      console.error("Email API error:", errText);
+      console.error("Resend API error:", errText);
       return res.status(502).json({ error: "Failed to send email." });
     }
 
